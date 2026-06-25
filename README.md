@@ -6,6 +6,29 @@
 
 ---
 
+## 📚 Full documentation
+
+The complete, beginner-friendly docs live under **[`docs/`](docs/README.md)** — each topic in its own small file:
+
+| You want to... | Read |
+|---|---|
+| Understand what this project does | [`docs/01-WHAT-IS-ORDERHIVE.md`](docs/01-WHAT-IS-ORDERHIVE.md) |
+| See the end-to-end flow in plain English | [`docs/02-HOW-IT-WORKS.md`](docs/02-HOW-IT-WORKS.md) |
+| Know every technology used and why | [`docs/03-TECH-STACK.md`](docs/03-TECH-STACK.md) |
+| Install prerequisites on your laptop | [`docs/04-PREREQUISITES.md`](docs/04-PREREQUISITES.md) |
+| **Clone, build, and run it step-by-step** | **[`docs/05-RUNNING-THE-PROJECT.md`](docs/05-RUNNING-THE-PROJECT.md)** |
+| See the features list | [`docs/06-FEATURES.md`](docs/06-FEATURES.md) |
+| Know when to use this pattern | [`docs/07-USE-CASES.md`](docs/07-USE-CASES.md) |
+| Look up every HTTP endpoint | [`docs/08-API-REFERENCE.md`](docs/08-API-REFERENCE.md) |
+| Run the tests | [`docs/09-TESTING-GUIDE.md`](docs/09-TESTING-GUIDE.md) |
+| Get a copy-paste list of manual scenarios | [`docs/10-TEST-CASES.md`](docs/10-TEST-CASES.md) |
+| Use the included Postman collection | [`docs/11-POSTMAN-GUIDE.md`](docs/11-POSTMAN-GUIDE.md) |
+| Debug when something breaks | [`docs/12-TROUBLESHOOTING.md`](docs/12-TROUBLESHOOTING.md) |
+
+Index page: [`docs/README.md`](docs/README.md).
+
+---
+
 ## Why this exists
 
 Real e-commerce / telecom-style backends must coordinate work across multiple services that each own their own database. This project shows — with working code, not slides — how to do that **safely**:
@@ -71,9 +94,13 @@ Everything in this stack is **free and open source**. See [`docs/LICENSING.md`](
 ### Prerequisites
 
 - Java 17 (Temurin recommended)
-- Maven 3.9+
 - Docker 24+ with Compose v2
+- Git
 - ~4 GB RAM free for the slim dev stack
+
+Maven is **not** required — the project ships with the Maven Wrapper (`./mvnw` / `mvnw.cmd`).
+
+Full per-OS install instructions: [`docs/04-PREREQUISITES.md`](docs/04-PREREQUISITES.md).
 
 ### Run the slim dev stack (low memory)
 
@@ -81,7 +108,7 @@ Everything in this stack is **free and open source**. See [`docs/LICENSING.md`](
 # Brings up Kafka + Postgres + Apicurio only (~1.5 GB)
 docker compose --profile core up -d
 
-# Build all services
+# Build all services (use mvnw.cmd on Windows PowerShell)
 ./mvnw clean package -DskipTests
 
 # Run order-service from the IDE / CLI (low RAM)

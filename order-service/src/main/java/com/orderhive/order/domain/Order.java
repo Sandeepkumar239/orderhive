@@ -37,8 +37,12 @@ public class Order {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    // Boxed Long so Spring Data's JpaMetamodelEntityInformation#isNew(...)
+    // returns true on first save (version is null) and persist() is invoked
+    // — without this it would default to 0L and Spring Data would route to
+    // merge(), skipping the @PrePersist hook that populates createdAt/updatedAt.
     @Version
-    private long version;
+    private Long version;
 
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default

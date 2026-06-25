@@ -84,11 +84,16 @@ public class OutboxPublisher {
 
                 ev.setPublishedAt(Instant.now());
                 publishedCounter.increment();
-            } catch (Exception e) {
+            } catch (InterruptedException e) {
                 failedCounter.increment();
-                log.error("Failed to publish outbox event id={} topic={}: {}",
+                log.error("Interrupted publishing outbox event id={} topic={}: {}",
                         ev.getId(), ev.getTopic(), e.getMessage());
                 Thread.currentThread().interrupt();
+                return;
+            } catch (Exception e) {
+                failedCounter.increment();
+                log.error("Failed to publish outbox event id={} topic={} (will retry next poll): {}",
+                        ev.getId(), ev.getTopic(), e.getMessage());
             }
         }
     }

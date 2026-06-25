@@ -74,7 +74,9 @@ public class OrderService {
                     .unitPriceCents(l.unitPriceCents())
                     .build());
         }
-        orderRepo.save(order);
+        // saveAndFlush so the @PrePersist hook fires now and createdAt/updatedAt
+        // are populated on the entity before we map it into the response DTO.
+        orderRepo.saveAndFlush(order);
 
         OrderCreatedEvent event = OrderCreatedEvent.of(
                 order.getId(),

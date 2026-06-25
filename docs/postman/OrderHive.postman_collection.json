@@ -1,0 +1,389 @@
+{
+  "info": {
+    "_postman_id": "9b5f9c1e-orderhive-collection-0001",
+    "name": "OrderHive",
+    "description": "Pre-built requests for every important OrderHive scenario.\n\nHow to use:\n1. Import this collection.\n2. Import the matching environment file `OrderHive.postman_environment.json` and select it (top-right dropdown in Postman).\n3. Make sure the stack is running: `docker compose --profile core --profile app up -d --build`.\n4. Run requests in order, or use the Collection Runner to fire them all in sequence.\n\nAfter \"Place new order — happy path\" the captured `orderId` and `idempotencyKey` flow into the next requests automatically via tests scripts.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Place new order — happy path",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// generate a fresh idempotency key per run",
+              "pm.collectionVariables.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201 Created', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('status is PENDING_PAYMENT', () => pm.expect(body.status).to.eql('PENDING_PAYMENT'));",
+              "pm.test('orderId looks like a UUID', () => pm.expect(body.orderId).to.match(/^[0-9a-f]{8}-/));",
+              "pm.test('totalCents is 3198 (2 x 1599)', () => pm.expect(body.totalCents).to.eql(3198));",
+              "pm.test('createdAt is not null', () => pm.expect(body.createdAt).to.not.be.null);",
+              "pm.collectionVariables.set('orderId', body.orderId);",
+              "console.log('Stored orderId =', body.orderId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"cust-001\",\n  \"items\": [\n    { \"sku\": \"BOOK-42\", \"quantity\": 2, \"unitPriceCents\": 1599 }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{orderServiceUrl}}/api/orders",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["api", "orders"]
+        },
+        "description": "Place a new order. Returns 201 with status=PENDING_PAYMENT. A test script extracts the orderId into the `orderId` collection variable so later requests can use it."
+      }
+    },
+    {
+      "name": "2. Wait + Get order (should be PAID)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// wait 2.5s for choreography to finish",
+              "const start = Date.now();",
+              "while (Date.now() - start < 2500) {}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('status is PAID', () => pm.expect(body.status).to.eql('PAID'));",
+              "pm.test('updatedAt is later than createdAt', () => pm.expect(new Date(body.updatedAt)).to.be.greaterThan(new Date(body.createdAt)));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{orderServiceUrl}}/api/orders/{{orderId}}",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["api", "orders", "{{orderId}}"]
+        },
+        "description": "Fetch the order placed in step 1. By now (~2s later) it should be PAID — the payment-service consumed OrderCreated, published PaymentAuthorized, and order-service flipped the status."
+      }
+    },
+    {
+      "name": "3. Idempotency — replay same key",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201 (replays still return the cached 201 body)', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('orderId equals the one from step 1', () => pm.expect(body.orderId).to.eql(pm.collectionVariables.get('orderId')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"cust-001\",\n  \"items\": [\n    { \"sku\": \"BOOK-42\", \"quantity\": 2, \"unitPriceCents\": 1599 }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{orderServiceUrl}}/api/orders",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["api", "orders"]
+        },
+        "description": "Re-send step 1 with the same Idempotency-Key. We expect the cached 201 response — no new order row in the DB."
+      }
+    },
+    {
+      "name": "4. Validation error — empty fields",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400 Bad Request', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('error code is bad_request', () => pm.expect(body.code).to.eql('bad_request'));",
+              "pm.test('message mentions both fields', () => {",
+              "  pm.expect(body.message).to.include('customerId');",
+              "  pm.expect(body.message).to.include('items');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"\",\n  \"items\": []\n}"
+        },
+        "url": {
+          "raw": "{{orderServiceUrl}}/api/orders",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["api", "orders"]
+        },
+        "description": "Send an obviously bad request to confirm bean validation rejects it with a clean 400 envelope."
+      }
+    },
+    {
+      "name": "5. Validation error — negative quantity",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+              "pm.test('error mentions quantity', () => pm.expect(pm.response.json().message.toLowerCase()).to.include('quantity'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{$guid}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"cust-001\",\n  \"items\": [\n    { \"sku\": \"BOOK-42\", \"quantity\": -1, \"unitPriceCents\": 1599 }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{orderServiceUrl}}/api/orders",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["api", "orders"]
+        }
+      }
+    },
+    {
+      "name": "6. 404 — unknown order id",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404 Not Found', () => pm.response.to.have.status(404));",
+              "const body = pm.response.json();",
+              "pm.test('code is not_found', () => pm.expect(body.code).to.eql('not_found'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{orderServiceUrl}}/api/orders/00000000-0000-0000-0000-000000000000",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["api", "orders", "00000000-0000-0000-0000-000000000000"]
+        }
+      }
+    },
+    {
+      "name": "7. Health — order-service",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('status UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{orderServiceUrl}}/actuator/health",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["actuator", "health"]
+        }
+      }
+    },
+    {
+      "name": "8. Health — payment-service",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{paymentServiceUrl}}/actuator/health",
+          "host": ["{{paymentServiceUrl}}"],
+          "path": ["actuator", "health"]
+        }
+      }
+    },
+    {
+      "name": "9. Health — inventory-service",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{inventoryServiceUrl}}/actuator/health",
+          "host": ["{{inventoryServiceUrl}}"],
+          "path": ["actuator", "health"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. Health — shipping-service",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{shippingServiceUrl}}/actuator/health",
+          "host": ["{{shippingServiceUrl}}"],
+          "path": ["actuator", "health"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11. Health — notification-service",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{notificationServiceUrl}}/actuator/health",
+          "host": ["{{notificationServiceUrl}}"],
+          "path": ["actuator", "health"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12. Prometheus metrics — order-service",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{orderServiceUrl}}/actuator/prometheus",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["actuator", "prometheus"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('contains orderhive_outbox_published_total', () => pm.expect(pm.response.text()).to.include('orderhive_outbox_published_total'));",
+              "pm.test('contains orderhive_outbox_failed_total', () => pm.expect(pm.response.text()).to.include('orderhive_outbox_failed_total'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13. OpenAPI / Swagger spec",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{orderServiceUrl}}/v3/api-docs",
+          "host": ["{{orderServiceUrl}}"],
+          "path": ["v3", "api-docs"]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('contains /api/orders path', () => pm.expect(pm.response.text()).to.include('/api/orders'));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    { "key": "idempotencyKey", "value": "" },
+    { "key": "orderId", "value": "" }
+  ]
+}

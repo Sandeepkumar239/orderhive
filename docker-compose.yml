@@ -29,7 +29,7 @@ services:
   # ───────────────────────── core ─────────────────────────
   postgres:
     image: postgres:16-alpine
-    profiles: [core]
+    profiles: [core, app, cdc]
     container_name: orderhive-postgres
     environment:
       POSTGRES_USER: orderhive
@@ -55,7 +55,7 @@ services:
 
   kafka:
     image: apache/kafka:3.8.0
-    profiles: [core]
+    profiles: [core, app, cdc]
     container_name: orderhive-kafka
     environment:
       KAFKA_NODE_ID: 1
@@ -70,6 +70,12 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+      # Disable broker-side topic auto-creation so that Spring's KafkaAdmin
+      # (driven by NewTopic beans in events-lib KafkaTopicsConfig) is the
+      # single source of truth for partition counts. Without this, the first
+      # producer/consumer to touch a topic would auto-create it with the
+      # broker default (1 partition), racing the declared 3 partitions.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       CLUSTER_ID: orderhive-cluster
     volumes:
       - kafka-data:/var/lib/kafka/data
@@ -131,7 +137,7 @@ services:
       PAYMENT_DB_PASSWORD: orderhive
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SERVER_PORT: 8082
-      PAYMENT_DECLINE_PROBABILITY: "0.0"
+      PAYMENT_DECLINE_PROBABILITY: "${PAYMENT_DECLINE_PROBABILITY:-0.0}"
     ports:
       - "8082:8082"
     networks: [orderhive]

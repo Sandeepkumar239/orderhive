@@ -36,7 +36,7 @@ class OrderServiceTest {
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
         service = new OrderService(orderRepo, outboxRepo, idempotencyRepo, mapper);
 
-        when(orderRepo.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepo.saveAndFlush(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
     @Test
@@ -82,7 +82,7 @@ class OrderServiceTest {
         OrderResponse second = service.placeOrder("idem-1", req);
 
         assertThat(second.orderId()).isEqualTo(first.orderId());
-        verify(orderRepo, times(1)).save(any(Order.class));
+        verify(orderRepo, times(1)).saveAndFlush(any(Order.class));
         verify(outboxRepo, times(1)).save(any(OutboxEvent.class));
     }
 }

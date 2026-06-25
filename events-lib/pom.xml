@@ -28,6 +28,20 @@
             <artifactId>lombok</artifactId>
             <scope>provided</scope>
         </dependency>
+        <!-- Spring Kafka is provided so events-lib can ship a shared
+             NewTopic provisioner without forcing kafka onto consumers
+             of this library that don't need it (today every service
+             that uses events-lib also uses kafka, so it always resolves). -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
 
     <build>
