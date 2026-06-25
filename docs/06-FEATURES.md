@@ -40,33 +40,46 @@ This makes it **impossible** for an order to be saved while its event silently f
 
 ## 4. Event-driven choreography over Kafka
 
-There are 6 named Kafka topics, each pre-provisioned with 3 partitions:
+There are 6 named Kafka topics, each pre-provisioned with 3 partitions. Services never call each other over HTTP — they only **publish** and **react to** events on these topics. Topic creation is centralized in `events-lib/KafkaTopicsConfig.java` so every service agrees on the partition count, and broker-side auto-creation is **disabled** to prevent the classic 1-partition-by-default race condition.
 
-| Topic | Producer | Subscribers |
+### What's wired in code **today** (Week 1)
+
+| Topic | Producer | Subscribers (what they actually do) |
 |---|---|---|
-| `orders.OrderCreated` | order-service | payment-service, inventory-service |
-| `payments.PaymentAuthorized` | payment-service | order-service, shipping-service, notification-service |
-| `payments.PaymentFailed` | payment-service | order-service, notification-service |
-| `inventory.StockReserved` | inventory-service | shipping-service |
-| `inventory.OutOfStock` | inventory-service | order-service, notification-service |
-| `shipping.ShipmentDispatched` | shipping-service | notification-service |
+| `orders.OrderCreated` | **order-service** (via outbox) | **payment-service** (runs mock payment, then publishes PaymentAuthorized or PaymentFailed) · **inventory-service** (logs only) |
+| `payments.PaymentAuthorized` | **payment-service** | **order-service** (sets status=PAID) · **shipping-service** (logs only) · **notification-service** (logs only) |
+| `payments.PaymentFailed` | **payment-service** | **order-service** (sets status=CANCELLED) · **notification-service** (logs only) |
 
-Services never call each other over HTTP. They only **publish** and **react to** events. Adding a 6th service later means adding a subscriber — no existing code changes.
+So the *real* event flow today is just three topics: `OrderCreated → PaymentAuthorized | PaymentFailed → back to order-service`.
 
-Topic creation is centralized in `events-lib/KafkaTopicsConfig.java` so every service agrees on partition count, and broker-side auto-creation is **disabled** to prevent the classic 1-partition-by-default race condition.
+### What's provisioned but not yet produced (Week 2)
+
+The remaining three topics exist (the broker knows about them and the partition count is fixed) so consumers can already subscribe; their producers are the next batch of work.
+
+| Topic | Planned producer | Planned subscribers | Status today |
+|---|---|---|---|
+| `inventory.StockReserved` | inventory-service (after Week 2 stock logic) | shipping-service is already listening | No producer yet |
+| `inventory.OutOfStock` | inventory-service (after Week 2 stock logic) | will be order-service + notification-service | No producer **and** no consumer yet |
+| `shipping.ShipmentDispatched` | shipping-service (after Week 2 saga logic) | notification-service is already listening | No producer yet |
+
+This split — provisioning all six topics now, then layering producers on later — is intentional: when Week 2 adds real stock logic, no consumer needs to be touched.
+
+Adding a 6th *service* later means writing a single `@KafkaListener` — no existing service changes.
 
 ---
 
 ## 5. Idempotent consumers (handles Kafka duplicates safely)
 
-Kafka guarantees "at-least-once" delivery — the same event can be redelivered after a crash, a restart, or a rebalance. To stay correct, every consumer in OrderHive:
+Kafka guarantees "at-least-once" delivery — the same event can be redelivered after a crash, a restart, or a rebalance. To stay correct, the consumers in OrderHive that actually mutate state follow this pattern:
 
-1. Reads the event.
-2. Checks the `processed_event` table in its own database for that event ID.
+1. Read the event.
+2. Check the `processed_event` table in their own database for that event ID.
 3. If found → silently skip (it's a duplicate).
 4. If not found → do the work, **then** insert into `processed_event` in the same transaction.
 
 Each service has its own ledger in its own database, so there's no shared point of failure.
+
+Today the dedup check is implemented in **`order-service`** (consumes `PaymentAuthorized` / `PaymentFailed`) and **`payment-service`** (consumes `OrderCreated`). The three skeleton consumers (inventory, shipping, notification) only log right now — when Week 2 makes them do real work, they'll gain the same check.
 
 ---
 

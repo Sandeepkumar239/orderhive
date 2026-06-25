@@ -163,7 +163,7 @@ curl http://localhost:8081/api/orders/b31bcc6a-8e7d-4f4e-9d44-2c2bb8a6b1de
 | `PAID` | Payment succeeded. (Today this is the terminal happy-path state. From Week 2 it will progress to `AWAITING_SHIPMENT`.) |
 | `AWAITING_SHIPMENT` | Stock has been reserved, label not yet created. *(Set by Week 2 flow.)* |
 | `SHIPPED` | A shipment has been dispatched. *(Set by Week 2 flow.)* |
-| `CANCELLED` | Payment failed, stock could not be reserved, or the customer cancelled. |
+| `CANCELLED` | Payment was declined (today). *(Week 2 will also set this when stock can't be reserved or the customer cancels.)* |
 
 ---
 
