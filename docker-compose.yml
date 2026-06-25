@@ -1,0 +1,279 @@
+# OrderHive — Docker Compose with profiles for low-memory dev
+#
+# Profiles:
+#   core    Kafka + Postgres + Apicurio (the always-on dev minimum, ~1.5 GB)
+#   app     The 5 Spring Boot services                            (~1.2 GB)
+#   cdc     Kafka Connect + Debezium                              (~0.7 GB)
+#   obs     Prometheus + Grafana                                  (~0.4 GB)
+#   auth    Keycloak                                              (~0.8 GB)
+#
+# Typical commands:
+#   docker compose --profile core up -d                   # bare minimum for `mvn spring-boot:run`
+#   docker compose --profile core --profile app up -d     # full app stack in containers
+#   docker compose --profile core --profile obs up -d     # add observability
+#
+# Stop just one profile group:
+#   docker compose --profile app down
+
+name: orderhive
+
+networks:
+  orderhive:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  kafka-data:
+
+services:
+  # ───────────────────────── core ─────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    profiles: [core]
+    container_name: orderhive-postgres
+    environment:
+      POSTGRES_USER: orderhive
+      POSTGRES_PASSWORD: orderhive
+      POSTGRES_DB: orderhive
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - max_connections=50
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    networks: [orderhive]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orderhive"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.8.0
+    profiles: [core]
+    container_name: orderhive-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,PLAINTEXT_HOST://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9094
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+      CLUSTER_ID: orderhive-cluster
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    ports:
+      - "9092:9092"
+      - "9094:9094"
+    networks: [orderhive]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  apicurio:
+    image: apicurio/apicurio-registry-mem:2.6.4.Final
+    profiles: [core]
+    container_name: orderhive-apicurio
+    environment:
+      QUARKUS_HTTP_PORT: 8080
+    ports:
+      - "8090:8080"
+    networks: [orderhive]
+    depends_on:
+      kafka:
+        condition: service_started
+
+  # ───────────────────────── app ─────────────────────────
+  order-service:
+    profiles: [app]
+    build:
+      context: ./order-service
+    image: orderhive/order-service:0.1.0-SNAPSHOT
+    container_name: orderhive-order-service
+    environment:
+      ORDER_DB_URL: jdbc:postgresql://postgres:5432/orderhive_orders
+      ORDER_DB_USER: orderhive
+      ORDER_DB_PASSWORD: orderhive
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SERVER_PORT: 8081
+    ports:
+      - "8081:8081"
+    networks: [orderhive]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  payment-service:
+    profiles: [app]
+    build:
+      context: ./payment-service
+    image: orderhive/payment-service:0.1.0-SNAPSHOT
+    container_name: orderhive-payment-service
+    environment:
+      PAYMENT_DB_URL: jdbc:postgresql://postgres:5432/orderhive_payments
+      PAYMENT_DB_USER: orderhive
+      PAYMENT_DB_PASSWORD: orderhive
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SERVER_PORT: 8082
+      PAYMENT_DECLINE_PROBABILITY: "0.0"
+    ports:
+      - "8082:8082"
+    networks: [orderhive]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  inventory-service:
+    profiles: [app]
+    build:
+      context: ./inventory-service
+    image: orderhive/inventory-service:0.1.0-SNAPSHOT
+    container_name: orderhive-inventory-service
+    environment:
+      INVENTORY_DB_URL: jdbc:postgresql://postgres:5432/orderhive_inventory
+      INVENTORY_DB_USER: orderhive
+      INVENTORY_DB_PASSWORD: orderhive
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SERVER_PORT: 8083
+    ports:
+      - "8083:8083"
+    networks: [orderhive]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  shipping-service:
+    profiles: [app]
+    build:
+      context: ./shipping-service
+    image: orderhive/shipping-service:0.1.0-SNAPSHOT
+    container_name: orderhive-shipping-service
+    environment:
+      SHIPPING_DB_URL: jdbc:postgresql://postgres:5432/orderhive_shipping
+      SHIPPING_DB_USER: orderhive
+      SHIPPING_DB_PASSWORD: orderhive
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SERVER_PORT: 8084
+    ports:
+      - "8084:8084"
+    networks: [orderhive]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  notification-service:
+    profiles: [app]
+    build:
+      context: ./notification-service
+    image: orderhive/notification-service:0.1.0-SNAPSHOT
+    container_name: orderhive-notification-service
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MAIL_HOST: mailhog
+      MAIL_PORT: 1025
+      SERVER_PORT: 8085
+    ports:
+      - "8085:8085"
+    networks: [orderhive]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    profiles: [app]
+    container_name: orderhive-mailhog
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Web UI
+    networks: [orderhive]
+
+  # ───────────────────────── cdc (Week 2) ─────────────────────────
+  kafka-connect:
+    image: debezium/connect:2.7
+    profiles: [cdc]
+    container_name: orderhive-kafka-connect
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: orderhive-connect
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+    ports:
+      - "8183:8083"
+    networks: [orderhive]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # ───────────────────────── obs ─────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    profiles: [obs]
+    container_name: orderhive-prometheus
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=2h'
+    ports:
+      - "9090:9090"
+    networks: [orderhive]
+
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    profiles: [obs]
+    container_name: orderhive-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    networks: [orderhive]
+    depends_on:
+      - prometheus
+
+  # ───────────────────────── auth (optional) ─────────────────────────
+  keycloak:
+    image: quay.io/keycloak/keycloak:25.0
+    profiles: [auth]
+    container_name: orderhive-keycloak
+    command: ["start-dev"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HEALTH_ENABLED: "true"
+      KC_HTTP_RELATIVE_PATH: /
+    ports:
+      - "8180:8080"
+    networks: [orderhive]
